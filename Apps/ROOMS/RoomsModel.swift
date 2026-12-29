@@ -478,11 +478,7 @@ import RoomsCore
             let precise = ISO8601DateFormatter(); precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             return precise.date(from: value) ?? ISO8601DateFormatter().date(from: value)
         }
-        if invite.code.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-           var page = URLComponents(url: origin, resolvingAgainstBaseURL: false) {
-            page.path = "/davet/\(invite.code)"; page.query = nil; page.fragment = nil
-            if let link = page.url?.absoluteString { return (invite.code, link, expires) }
-        }
+        if let link = InviteInput.shareLink(code: invite.code, origin: origin) { return (invite.code, link, expires) }
         var parts = URLComponents(); parts.scheme = "rooms"; parts.host = "invite"
         parts.queryItems = [URLQueryItem(name: "server", value: origin.absoluteString), URLQueryItem(name: "code", value: invite.code)]
         return (invite.code, parts.url?.absoluteString ?? "", expires)
