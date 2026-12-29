@@ -74,8 +74,23 @@ public enum InviteInput {
     private static let token = "^[a-f0-9]{64}$"
     private static let code = "^[A-Za-z0-9_-]{2,128}$"
     private static func matches(_ value: String, _ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
+    /// The Tayfa server is reached by its address while shared links show the domain. Only these
+    /// exact https origins match; any other server keeps its own origin.
+    private static let connectHost = "62.238.119.134", shareHost = "app.tayfa.chat"
+    private static func usesDefaultPort(_ url: URL) -> Bool { url.scheme?.lowercased() == "https" && (url.port ?? 443) == 443 }
+
+    /// The https `/davet/` link to share for an invitation token; nil for older, non-token codes.
+    public static func shareLink(code: String, origin: URL) -> String? {
+        guard matches(code, token), var page = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
+        if usesDefaultPort(origin), origin.host == connectHost { page.host = shareHost }
+        page.path = "/davet/\(code)"; page.query = nil; page.fragment = nil
+        return page.url?.absoluteString
+    }
+
     private static func sameServer(_ other: URL, as origin: URL) -> Bool {
-        other.scheme == origin.scheme && other.host?.lowercased() == origin.host?.lowercased() && (other.port ?? 443) == (origin.port ?? 443)
+        if usesDefaultPort(other), usesDefaultPort(origin), let a = other.host?.lowercased(), let b = origin.host?.lowercased(),
+           Set([a, b]) == [connectHost, shareHost] { return true }
+        return other.scheme == origin.scheme && other.host?.lowercased() == origin.host?.lowercased() && (other.port ?? 443) == (origin.port ?? 443)
     }
 
     /// Returns the invitation code. `https://<server>/davet/<64 hex>` and

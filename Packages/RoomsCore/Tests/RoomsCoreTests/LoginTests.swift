@@ -125,6 +125,26 @@ final class LoginTests: XCTestCase {
         XCTAssertEqual(try InviteInput.code(from: "rooms://invite?server=https%3A%2F%2Frooms.test&code=\(hex)", origin: origin), hex)
     }
 
+    func testTayfaDomainAndAddressAreOneServer() throws {
+        let address = URL(string: "https://62.238.119.134")!, domain = URL(string: "https://app.tayfa.chat")!
+        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: address), "https://app.tayfa.chat/davet/\(hex)")
+        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: origin), "https://rooms.test/davet/\(hex)")
+        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: URL(string: "https://62.238.119.134:8443")!), "https://62.238.119.134:8443/davet/\(hex)")
+        XCTAssertNil(InviteInput.shareLink(code: "AbC_12-x", origin: address))
+        for own in [address, domain] {
+            for link in ["https://app.tayfa.chat/davet/\(hex)", "https://62.238.119.134/davet/\(hex)",
+                         "rooms://invite?server=https%3A%2F%2Fapp.tayfa.chat&code=\(hex)",
+                         "rooms://invite?server=https%3A%2F%2F62.238.119.134&code=\(hex)"] {
+                XCTAssertEqual(try InviteInput.code(from: link, origin: own), hex)
+            }
+            for foreign in ["https://evil.app.tayfa.chat/davet/\(hex)", "https://app.tayfa.chat:8443/davet/\(hex)", "https://tayfa.chat/davet/\(hex)",
+                            "rooms://invite?server=http%3A%2F%2Fapp.tayfa.chat&code=\(hex)"] {
+                XCTAssertThrowsError(try InviteInput.code(from: foreign, origin: own)) { XCTAssertEqual($0 as? InviteError, .otherServer) }
+            }
+        }
+        XCTAssertThrowsError(try InviteInput.code(from: "https://app.tayfa.chat/davet/\(hex)", origin: origin)) { XCTAssertEqual($0 as? InviteError, .otherServer) }
+    }
+
     func testInviteInputRejectsForeignAndMalformedInput() {
         func fails(_ raw: String, _ expected: InviteError, line: UInt = #line) {
             XCTAssertThrowsError(try InviteInput.code(from: raw, origin: origin), line: line) { XCTAssertEqual($0 as? InviteError, expected, line: line) }
