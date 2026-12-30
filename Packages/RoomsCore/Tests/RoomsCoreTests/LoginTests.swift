@@ -125,24 +125,46 @@ final class LoginTests: XCTestCase {
         XCTAssertEqual(try InviteInput.code(from: "rooms://invite?server=https%3A%2F%2Frooms.test&code=\(hex)", origin: origin), hex)
     }
 
-    func testTayfaDomainAndAddressAreOneServer() throws {
-        let address = URL(string: "https://62.238.119.134")!, domain = URL(string: "https://app.tayfa.chat")!
-        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: address), "https://app.tayfa.chat/davet/\(hex)")
+    func testShareLinkUsesTheDomainTheServerNames() {
         XCTAssertEqual(InviteInput.shareLink(code: hex, origin: origin), "https://rooms.test/davet/\(hex)")
-        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: URL(string: "https://62.238.119.134:8443")!), "https://62.238.119.134:8443/davet/\(hex)")
-        XCTAssertNil(InviteInput.shareLink(code: "AbC_12-x", origin: address))
-        for own in [address, domain] {
-            for link in ["https://app.tayfa.chat/davet/\(hex)", "https://62.238.119.134/davet/\(hex)",
-                         "rooms://invite?server=https%3A%2F%2Fapp.tayfa.chat&code=\(hex)",
-                         "rooms://invite?server=https%3A%2F%2F62.238.119.134&code=\(hex)"] {
-                XCTAssertEqual(try InviteInput.code(from: link, origin: own), hex)
-            }
-            for foreign in ["https://evil.app.tayfa.chat/davet/\(hex)", "https://app.tayfa.chat:8443/davet/\(hex)", "https://tayfa.chat/davet/\(hex)",
-                            "rooms://invite?server=http%3A%2F%2Fapp.tayfa.chat&code=\(hex)"] {
-                XCTAssertThrowsError(try InviteInput.code(from: foreign, origin: own)) { XCTAssertEqual($0 as? InviteError, .otherServer) }
-            }
+        XCTAssertEqual(InviteInput.shareLink(code: hex, origin: origin, shareOrigin: "https://share.test"), "https://share.test/davet/\(hex)")
+        for bad in ["", "http://share.test", "https://share.test/path", "https://u:p@share.test", "https://share.test?a=1", "javascript:alert(1)"] {
+            XCTAssertEqual(InviteInput.shareLink(code: hex, origin: origin, shareOrigin: bad), "https://rooms.test/davet/\(hex)", bad)
         }
-        XCTAssertThrowsError(try InviteInput.code(from: "https://app.tayfa.chat/davet/\(hex)", origin: origin)) { XCTAssertEqual($0 as? InviteError, .otherServer) }
+        XCTAssertNil(InviteInput.shareLink(code: "AbC_12-x", origin: origin, shareOrigin: "https://share.test"))
+    }
+
+    func testCreateInviteReadsTheSharingDomain() async throws {
+        let code = hex
+        LoginResponses.shared.set { _, _ in (200, "{\"code\":\"\(code)\",\"shareOrigin\":\"https://share.test\"}") }
+        let invite = try await APIClient(origin: origin, token: "t", session: stubbed).createInvite(channel: "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        XCTAssertEqual(invite.shareOrigin, "https://share.test")
+    }
+
+    func testLinkOnTheSharingDomainIsCheckedWithoutTheSession() async throws {
+        LoginResponses.shared.set { _, _ in (200, #"{"serverUrl":"https://rooms.test"}"#) }
+        let code = try await APIClient.inviteCode(from: "https://share.test/davet/\(hex)", origin: origin, session: stubbed)
+        XCTAssertEqual(code, hex)
+        XCTAssertEqual(LoginResponses.shared.requests.count, 1)
+        let sent = try XCTUnwrap(LoginResponses.shared.requests.first).0
+        XCTAssertEqual(sent.url?.absoluteString, "https://share.test/rooms-access/v1/auth/invites/\(hex)")
+        XCTAssertNil(sent.value(forHTTPHeaderField: "x-session-token")); XCTAssertNil(sent.value(forHTTPHeaderField: "Authorization"))
+        LoginResponses.shared.set { _, _ in (500, "") }
+        let own = try await APIClient.inviteCode(from: "https://rooms.test/davet/\(hex)", origin: origin, session: stubbed)
+        XCTAssertEqual(own, hex); XCTAssertTrue(LoginResponses.shared.requests.isEmpty)
+    }
+
+    func testLinkOfAnotherServerStaysRejected() async {
+        for (status, body) in [(200, "{}"), (200, #"{"serverUrl":"https://evil.test"}"#), (200, #"{"serverUrl":"http://rooms.test"}"#),
+                               (200, #"{"serverUrl":"https://rooms.test/x"}"#), (404, "{}"), (200, "no json")] {
+            LoginResponses.shared.set { _, _ in (status, body) }
+            do { _ = try await APIClient.inviteCode(from: "https://evil.test/davet/\(hex)", origin: origin, session: stubbed); XCTFail("expected error for \(body)") }
+            catch { XCTAssertEqual(error as? InviteError, .otherServer, body) }
+        }
+        LoginResponses.shared.set { _, _ in (200, #"{"serverUrl":"https://rooms.test"}"#) }
+        do { _ = try await APIClient.inviteCode(from: "https://evil.test/other/\(hex)", origin: origin, session: stubbed); XCTFail("expected error") }
+        catch { XCTAssertEqual(error as? InviteError, .invalidLink) }
+        XCTAssertTrue(LoginResponses.shared.requests.isEmpty)
     }
 
     func testInviteInputRejectsForeignAndMalformedInput() {

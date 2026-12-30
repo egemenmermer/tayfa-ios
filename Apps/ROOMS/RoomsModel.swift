@@ -478,7 +478,7 @@ import RoomsCore
             let precise = ISO8601DateFormatter(); precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             return precise.date(from: value) ?? ISO8601DateFormatter().date(from: value)
         }
-        if let link = InviteInput.shareLink(code: invite.code, origin: origin) { return (invite.code, link, expires) }
+        if let link = InviteInput.shareLink(code: invite.code, origin: origin, shareOrigin: invite.shareOrigin) { return (invite.code, link, expires) }
         var parts = URLComponents(); parts.scheme = "rooms"; parts.host = "invite"
         parts.queryItems = [URLQueryItem(name: "server", value: origin.absoluteString), URLQueryItem(name: "code", value: invite.code)]
         return (invite.code, parts.url?.absoluteString ?? "", expires)

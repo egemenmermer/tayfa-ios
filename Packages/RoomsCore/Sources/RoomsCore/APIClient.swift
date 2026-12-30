@@ -54,10 +54,11 @@ public actor APIClient: MentionDirectoryTransport {
         _ = try await request(path: "/rooms-access/v1/media/screens/\(acquire ? "acquire" : "release")", method: "POST", body: .object(["channelId": .string(try EndpointPolicy.id(channel))]), broker: true)
     }
     /// A ROOMS invitation for the community of `channel`, from the access service (as desktop).
-    public func createInvite(channel: String) async throws -> (code: String, expiresAt: String?) {
+    /// `shareOrigin` is the domain the server wants in shared links, when it has one.
+    public func createInvite(channel: String) async throws -> (code: String, expiresAt: String?, shareOrigin: String?) {
         let raw = try JSONDecoder().decode(JSONValue.self, from: await request(path: "/rooms-access/v1/invites", method: "POST", body: .object(["channelId": .string(try EndpointPolicy.id(channel))]), broker: true))
         guard let code = raw["code"].string, code.count <= 256, code.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw RoomsError.invalidResponse }
-        return (code, raw["expiresAt"].string)
+        return (code, raw["expiresAt"].string, raw["shareOrigin"].string)
     }
     public func leave(channel: String) async throws {
         _ = try await request(path: "/rooms-access/v1/media/leave", method: "POST", body: .object(["channelId": .string(try EndpointPolicy.id(channel))]), broker: true)
