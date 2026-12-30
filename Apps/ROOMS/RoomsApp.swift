@@ -100,7 +100,7 @@ private struct RootView: View {
         var inviteFailure: String?
         if !invite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             do {
-                let code = try InviteInput.code(from: invite, origin: origin)
+                let code = try await APIClient.inviteCode(from: invite, origin: origin)
                 _ = try await APIClient(origin: origin, token: token).redeemInvite(code: code)
             } catch { inviteFailure = "Davete katılınamadı: \(error.localizedDescription)" }
         }
@@ -225,7 +225,7 @@ struct InviteCodeSheet: View {
         guard !busy, let origin = SignInFlow.origin else { return }
         busy = true; error = nil; defer { busy = false }
         do {
-            let code = try InviteInput.code(from: text, origin: origin)
+            let code = try await APIClient.inviteCode(from: text, origin: origin)
             guard let token = try SessionVault.read(origin: origin) else { throw InviteError.sessionExpired }
             let result = try await APIClient(origin: origin, token: token).redeemInvite(code: code)
             joined = result.communityName.map { "\($0) topluluğuna katıldın." } ?? "Topluluğa katıldın."
@@ -392,7 +392,7 @@ private struct SignupFormView: View {
         defer { busy = false }
         do {
             if hasInvite {
-                let code = try InviteInput.code(from: invite, origin: origin)
+                let code = try await APIClient.inviteCode(from: invite, origin: origin)
                 let token = try await APIClient(origin: origin).register(email: email, password: password, username: name, inviteCode: code)
                 await signup.signIn(token: token, email: email, model: model)
                 if model.user == nil { error = model.error }

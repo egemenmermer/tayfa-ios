@@ -74,23 +74,34 @@ public enum InviteInput {
     private static let token = "^[a-f0-9]{64}$"
     private static let code = "^[A-Za-z0-9_-]{2,128}$"
     private static func matches(_ value: String, _ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
-    /// The Tayfa server is reached by its address while shared links show the domain. Only these
-    /// exact https origins match; any other server keeps its own origin.
-    private static let connectHost = "62.238.119.134", shareHost = "app.tayfa.chat"
-    private static func usesDefaultPort(_ url: URL) -> Bool { url.scheme?.lowercased() == "https" && (url.port ?? 443) == 443 }
 
     /// The https `/davet/` link to share for an invitation token; nil for older, non-token codes.
-    public static func shareLink(code: String, origin: URL) -> String? {
-        guard matches(code, token), var page = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
-        if usesDefaultPort(origin), origin.host == connectHost { page.host = shareHost }
+    /// `shareOrigin` is the separate domain a server may name for its links; anything but a bare
+    /// https origin is ignored and the link keeps the server's own origin.
+    public static func shareLink(code: String, origin: URL, shareOrigin: String? = nil) -> String? {
+        guard matches(code, token), var page = URLComponents(url: publicOrigin(shareOrigin) ?? origin, resolvingAgainstBaseURL: false) else { return nil }
         page.path = "/davet/\(code)"; page.query = nil; page.fragment = nil
         return page.url?.absoluteString
     }
 
-    private static func sameServer(_ other: URL, as origin: URL) -> Bool {
-        if usesDefaultPort(other), usesDefaultPort(origin), let a = other.host?.lowercased(), let b = origin.host?.lowercased(),
-           Set([a, b]) == [connectHost, shareHost] { return true }
-        return other.scheme == origin.scheme && other.host?.lowercased() == origin.host?.lowercased() && (other.port ?? 443) == (origin.port ?? 443)
+    /// A bare https origin a server names (no credentials, path, query or fragment), or nil.
+    static func publicOrigin(_ value: String?) -> URL? {
+        guard let value, value.count <= 256, let parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.path.isEmpty || parts.path == "/", parts.query == nil, parts.fragment == nil else { return nil }
+        return parts.url
+    }
+    /// The host and token of an https `/davet/` link that points somewhere other than this app's server.
+    static func foreignLink(_ raw: String) -> (host: URL, code: String)? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+        guard value.count <= 4096, let parts = URLComponents(string: value), parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              let code = parts.path.split(separator: "/").last.map(String.init), matches(code, token) else { return nil }
+        var host = URLComponents(); host.scheme = "https"; host.host = parts.host; host.port = parts.port
+        return host.url.map { ($0, code) }
+    }
+
+    static func sameServer(_ other: URL, as origin: URL) -> Bool {
+        other.scheme == origin.scheme && other.host?.lowercased() == origin.host?.lowercased() && (other.port ?? 443) == (origin.port ?? 443)
     }
 
     /// Returns the invitation code. `https://<server>/davet/<64 hex>` and
@@ -121,6 +132,25 @@ public enum InviteInput {
 }
 
 extension APIClient {
+    /// The invitation code in `raw`, also when its link is on a domain this app's server only shares
+    /// links on. That host is asked, without the session and without following redirects, where the
+    /// invitation is served; any answer but this app's server is `.otherServer`.
+    public static func inviteCode(from raw: String, origin: URL, session: URLSession? = nil) async throws -> String {
+        do { return try InviteInput.code(from: raw, origin: origin) }
+        catch InviteError.otherServer {
+            guard let link = InviteInput.foreignLink(raw) else { throw InviteError.otherServer }
+            let named: String?
+            do { named = try await APIClient(origin: link.host, session: session).inviteServer(code: link.code) }
+            catch is CancellationError { throw CancellationError() }
+            catch { if Task.isCancelled { throw CancellationError() }; throw InviteError.otherServer }
+            guard let server = InviteInput.publicOrigin(named), InviteInput.sameServer(server, as: origin) else { throw InviteError.otherServer }
+            return link.code
+        }
+    }
+    private func inviteServer(code: String) async throws -> String? {
+        try JSONDecoder().decode(JSONValue.self, from: await request(path: "/rooms-access/v1/auth/invites/\(code)"))["serverUrl"].string
+    }
+
     /// First step: email and password. Returns a token, or an MFA ticket when the account needs a second factor.
     public static func loginStep(origin: URL, email: String, password: String, session: URLSession? = nil) async throws -> LoginStep {
         let api = APIClient(origin: origin, session: session)
